@@ -1,2 +1,8 @@
 .env
 .props
+.venv/
+me/
+.python-version
+uv.lock
+pyproject.toml
+config.toml

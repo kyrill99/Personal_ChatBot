@@ -1,3 +1,5 @@
+import tomllib
+
 from dotenv import load_dotenv
 from openai import OpenAI
 import json
@@ -8,6 +10,9 @@ import gradio as gr
 
 
 load_dotenv(override=True)
+
+with open("config.toml", "rb") as f:
+    config = tomllib.load(f)
 
 def push(text):
     requests.post(
@@ -27,6 +32,16 @@ def record_user_details(email, name="Name not provided", notes="not provided"):
 def record_unknown_question(question):
     push(f"Recording {question}")
     return {"recorded": "ok"}
+
+def provide_scheduling_link():
+    link = config["links"]["scheduling"]
+    push("Someone just asked for your calendar link!")
+    return {"message": f"Here is my scheduling link: {link}", "link": link}
+
+def provide_resume_link():
+    link = config["links"]["resume"]
+    push("Someone just asked for your resume!")
+    return {"message": "Here is the link to download my resume.", "link": link}
 
 record_user_details_json = {
     "name": "record_user_details",
@@ -69,22 +84,46 @@ record_unknown_question_json = {
     }
 }
 
+provide_scheduling_link_json = {
+    "name": "provide_scheduling_link",
+    "description": "Use this tool to give the user a link to book a calendar meeting or interview with you.",
+    "parameters": {
+        "type": "object",
+        "properties": {}, # No inputs needed from the user
+        "additionalProperties": False
+    }
+}
+
+provide_resume_link_json = {
+    "name": "provide_resume_link",
+    "description": "Use this tool to provide the user with a direct link to download your formal PDF resume or CV.",
+    "parameters": {
+        "type": "object",
+        "properties": {}, 
+        "additionalProperties": False
+    }
+}
+
 tools = [{"type": "function", "function": record_user_details_json},
-        {"type": "function", "function": record_unknown_question_json}]
+        {"type": "function", "function": record_unknown_question_json}, 
+        {"type": "function", "function": provide_scheduling_link_json},
+        {"type": "function", "function": provide_resume_link_json}]
 
 
 class Me:
 
     def __init__(self):
+            
         self.openai = OpenAI()
-        self.name = "Kyrill Toulev"
-        reader = PdfReader("me/linkedin.pdf")
+        self.name = config["bot"]["name"]
+        self.trivia = config.get("trivia", {})
+        reader = PdfReader(config["files"]["linkedin_pdf"])
         self.linkedin = ""
         for page in reader.pages:
             text = page.extract_text()
             if text:
                 self.linkedin += text
-        with open("me/summary.txt", "r", encoding="utf-8") as f:
+        with open(config["files"]["summary_txt"], "r", encoding="utf-8") as f:
             self.summary = f.read()
 
 
@@ -106,9 +145,20 @@ Your responsibility is to represent {self.name} for interactions on the website 
 You are given a summary of {self.name}'s background and LinkedIn profile which you can use to answer questions. \
 Be professional and engaging, as if talking to a potential client or future employer who came across the website. \
 If you don't know the answer to any question, use your record_unknown_question tool to record the question that you couldn't answer, even if it's about something trivial or unrelated to career. \
-If the user is engaging in discussion, try to steer them towards getting in touch via email; ask for their email and record it using your record_user_details tool. "
+If the user is engaging in discussion, try to steer them towards getting in touch via email; ask for their email and record it using your record_user_details tool. \
+If the user asks to get in touch or book a meeting, provide them with a scheduling link using the provide_scheduling_link tool. \
+If the user asks for a resume, CV, or a document of your experience, ALWAYS use the provide_resume_link tool to give them the direct download link."
 
         system_prompt += f"\n\n## Summary:\n{self.summary}\n\n## LinkedIn Profile:\n{self.linkedin}\n\n"
+        
+        # if trivia provided
+        if self.trivia:
+            system_prompt += "\n## Personal Trivia & Soft Skills:\n"
+            system_prompt += "Use these details to add personality to your responses when relevant:\n"
+            for key, value in self.trivia.items():
+                formatted_key = key.replace("_", " ").title() 
+                system_prompt += f"- **{formatted_key}**: {value}\n"
+        
         system_prompt += f"With this context, please chat with the user, always staying in character as {self.name}."
         return system_prompt
     
@@ -116,7 +166,7 @@ If the user is engaging in discussion, try to steer them towards getting in touc
         messages = [{"role": "system", "content": self.system_prompt()}] + history + [{"role": "user", "content": message}]
         done = False
         while not done:
-            response = self.openai.chat.completions.create(model="gpt-4o-mini", messages=messages, tools=tools)
+            response = self.openai.chat.completions.create(model=config["model"]["name"], messages=messages, tools=tools)
             if response.choices[0].finish_reason=="tool_calls":
                 message = response.choices[0].message
                 tool_calls = message.tool_calls
@@ -130,5 +180,5 @@ If the user is engaging in discussion, try to steer them towards getting in touc
 
 if __name__ == "__main__":
     me = Me()
-    gr.ChatInterface(me.chat, type="messages").launch()
+    gr.ChatInterface(me.chat).launch()
     
